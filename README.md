@@ -97,6 +97,8 @@ Opens the interactive TUI. That's it! 🎉
 | Any letter | 🔍 Start live search filtering |
 | `Backspace` | ✏️ Delete last search character |
 
+### 🔍 Live Search Filtering
+
 ![Live search filtering](assets/text-search.png)
 
 ### 🖱️ Mouse Support
