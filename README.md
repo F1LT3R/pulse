@@ -2,6 +2,8 @@
 
 > **Where has my attention been, and when?**
 
+![Pulse — project activity EKG](assets/project-history.png)
+
 Pulse is a terminal-based temporal activity viewer that renders your project activity as a horizontal EKG heartbeat. Every project in `~/repos` gets its own row — time flows right to left, with **now** on the left and **history** trailing right. Activity blooms as Unicode block shading, giving you an instant visual read on your work patterns. 📊
 
 ![Node.js](https://img.shields.io/badge/Node.js-ES_Modules-339933?logo=node.js&logoColor=white)
@@ -94,6 +96,8 @@ Opens the interactive TUI. That's it! 🎉
 | `Ctrl+C` | 🚪 Quit |
 | Any letter | 🔍 Start live search filtering |
 | `Backspace` | ✏️ Delete last search character |
+
+![Live search filtering](assets/text-search.png)
 
 ### 🖱️ Mouse Support
 
