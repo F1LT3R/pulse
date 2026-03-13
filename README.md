@@ -2,7 +2,7 @@
 
 > **Where has my attention been, and when?**
 
-![Pulse — project activity EKG](assets/2w.png)
+![Pulse — project activity EKG](assets/2k.png)
 
 Pulse is a terminal-based temporal activity viewer that renders your project activity as a horizontal EKG heartbeat. Every project in `~/repos` gets its own row — time flows right to left, with **now** on the left and **history** trailing right. Activity blooms as Unicode block shading, giving you an instant visual read on your work patterns. 📊
 
@@ -26,7 +26,7 @@ Each touch event produces a solid `█` block that fades through a 16-step color
 
 | Day view | 2-Week view | Month view |
 |----------|-------------|------------|
-| ![Day](assets/day.png) | ![2-Week](assets/2w.png) | ![Month](assets/mo.png) |
+| ![Day](assets/day.png) | ![2-Week](assets/2k.png) | ![Month](assets/mo.png) |
 
 ---
 
