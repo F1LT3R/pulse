@@ -8,12 +8,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- Startup scan now deep-scans directory mtimes (up to 5 levels) via `tree --gitignore` for accurate cold-start timestamps
-- Falls back to root directory stat when `tree` is not installed
+- Removed watcher daemon — Pulse now scans directory mtimes directly on launch via `tree --gitignore`
+- No persistent event log; all data comes from the filesystem
+- 16-step interpolated color gradient with hue rotation replaces block character shading
+- Per-event bloom shrunk to 5 columns; tail width emerges from data density
+- Date label row added below tab bar (hours/days/weeks/months/years per scale)
+- Grid boundaries aligned to local time
 
 ### Added
 
-- `PULSE_SCAN_DEPTH` environment variable to control startup scan depth (default: `5`)
+- `PULSE_SCAN_DEPTH` environment variable to control scan depth (default: `5`)
+
+### Removed
+
+- `pulse-watcher` daemon and `events.log`
+- `PULSE_LOG` environment variable
+- `PULSE_BLOCK_HOT/WARM/COOL/COLD` environment variables
 
 ## [0.1.0] - 2026-03-13
 

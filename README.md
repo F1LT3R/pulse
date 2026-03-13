@@ -60,27 +60,17 @@ cd ~/repos/pulse
 npm link
 ```
 
-This gives you two commands: `pulse` (the viewer) and `pulse-watcher` (the daemon).
+This gives you the `pulse` command.
 
 ---
 
 ## 🏃 Quick Start
 
-### 1️⃣ Start the watcher daemon
-
-```bash
-pulse-watcher
-```
-
-This watches `~/repos` for file changes and logs touch events to `~/.pulse/events.log`. Run it in the background or as part of your tmux session boot.
-
-### 2️⃣ View your pulse
-
 ```bash
 pulse
 ```
 
-Opens the interactive TUI. That's it! 🎉
+Opens the interactive TUI. On launch, Pulse deep-scans directory mtimes across all your projects (via `tree --gitignore`) and renders the activity view. No daemon needed. 🎉
 
 ---
 
@@ -140,9 +130,8 @@ Pulse is configured entirely through **environment variables** — no config fil
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PULSE_REPOS_DIR` | `~/repos` | 📂 Directory to watch for projects |
+| `PULSE_REPOS_DIR` | `~/repos` | 📂 Directory to scan for projects |
 | `PULSE_DIR` | `~/.pulse` | 💾 Where Pulse stores its data |
-| `PULSE_LOG` | `~/.pulse/events.log` | 📝 Event log file (append-only NDJSON) |
 | `PULSE_STATE` | `~/.pulse/state.json` | 🔖 Persisted UI state (last scale, etc.) |
 
 ### 🖥️ Display
@@ -173,7 +162,7 @@ Options:
   --scale <name>    Set the initial time scale
                     (day|week|2-week|month|quarter|half|year|5yr|decade)
   --sort <mode>     Sort projects: recent (default) or alpha
-  --reset           🗑️ Clear all Pulse data (events.log + state.json)
+  --reset           🗑️ Clear Pulse state (scale, sort preferences)
 ```
 
 ### Examples
@@ -188,7 +177,7 @@ pulse --sort alpha
 # Pipe to file (non-interactive mode when not a TTY)
 pulse --scale quarter > snapshot.txt
 
-# Nuclear option — start fresh
+# Reset saved preferences
 pulse --reset
 ```
 
@@ -196,20 +185,10 @@ pulse --reset
 
 ## 📂 Data Model
 
-Pulse uses the simplest possible data format — **newline-delimited JSON** (NDJSON), append-only:
-
-```json
-{ "project": "airlock", "touched_at": 1741234567 }
-{ "project": "mesh", "touched_at": 1741234890 }
-```
-
-The watcher debounces at **30 seconds** per project — rapid saves won't flood the log. ⏱️
-
-### 📁 File Structure
+Pulse has **no persistent event log**. It scans directory mtimes directly from the filesystem on each launch using `tree --gitignore`. The only persisted file is UI state:
 
 ```
 ~/.pulse/
-├── events.log     📝 Append-only event log (NDJSON)
 └── state.json     🔖 Last scale, sort, and UI state
 ```
 
@@ -217,32 +196,16 @@ The watcher debounces at **30 seconds** per project — rapid saves won't flood 
 
 ## 🏗️ Architecture
 
-Pulse is split into two standalone scripts:
+Pulse is a single script (`pulse-render.js`) with no background daemon.
 
-| Component | File | Purpose |
-|-----------|------|---------|
-| 🔭 **Watcher** | `pulse-watcher.js` | Daemon that watches `~/repos` recursively and logs touch events |
-| 📺 **Renderer** | `pulse-render.js` | Reads the event log and renders the interactive TUI |
+### ⚡ How It Works
 
-They communicate through the shared event log — no IPC, no sockets, no complexity. The watcher writes, the renderer reads. Simple. 🤝
-
-### ⚡ How the Watcher Works
-
-1. On startup, deep-scans directory mtimes (up to 5 levels, respecting `.gitignore` via `tree`) to detect changes missed while the watcher was down
-2. Starts a recursive `fs.watch` on `~/repos`
-3. Maps file change events → project name (first path segment)
-4. Debounces writes (30s per project)
-5. Appends JSON events to the log file
-
-### 🎬 How the Renderer Works
-
-1. Reads the full event log
-2. Discovers all project directories in `~/repos`
-3. For each project, maps touch events to column positions based on the active time scale
-4. Renders the bloom + decay tail for each event
-5. Composites overlapping blooms (brightest shade wins)
-6. Draws gridlines at time boundaries (hours/days/weeks/months/years)
-7. Handles mouse, keyboard, and resize events in raw mode
+1. On launch, deep-scans directory mtimes (up to 5 levels, respecting `.gitignore` via `tree`) across all projects in `~/repos`
+2. For each project, maps directory mtimes to column positions based on the active time scale
+3. Renders the bloom + decay gradient for each event
+4. Composites overlapping blooms (brightest shade wins)
+5. Draws gridlines with date labels at time boundaries
+6. Handles mouse, keyboard, and resize events in raw mode
 
 ---
 
@@ -253,13 +216,6 @@ Add Pulse as a tmux popup bound to a key:
 ```bash
 # In your tmux.conf or Mesh layout
 bind h display-popup -E -w 100% -h 50% -x 0 -y 999 "pulse"
-```
-
-Start the watcher in your session boot script:
-
-```bash
-# In your .tmux.conf or layout boot
-run-shell "pulse-watcher &"
 ```
 
 ---

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import {
-	readFileSync, writeFileSync,
+	statSync, readFileSync, writeFileSync,
 	unlinkSync, mkdirSync, readdirSync
 } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -10,15 +10,19 @@ import { execSync } from 'node:child_process'
 
 // ── Config ──────────────────────────────────────────────────────────
 
+const REPOS_DIR = resolve(
+	process.env.PULSE_REPOS_DIR
+	|| join(homedir(), 'repos')
+)
 const PULSE_DIR = resolve(
 	process.env.PULSE_DIR || join(homedir(), '.pulse')
-)
-const LOG_FILE = resolve(
-	process.env.PULSE_LOG || join(PULSE_DIR, 'events.log')
 )
 const STATE_FILE = resolve(
 	process.env.PULSE_STATE || join(PULSE_DIR, 'state.json')
 )
+const SCAN_DEPTH = parseInt(
+	process.env.PULSE_SCAN_DEPTH, 10
+) || 5
 
 const TAIL_HOT = 1   // hot bloom cols (left of touch)
 const TAIL_LEN = 4   // decay cols (right of touch)
@@ -122,27 +126,73 @@ function saveState(patch) {
 	writeFileSync(STATE_FILE, JSON.stringify(state) + '\n')
 }
 
-// ── Data loading ────────────────────────────────────────────────────
+// ── Deep scan ───────────────────────────────────────────────────────
 
-function loadEvents() {
-	try {
-		const data = readFileSync(LOG_FILE, 'utf8')
-		if (!data.trim()) return []
-		const events = []
-		for (const line of data.split('\n')) {
-			if (!line.trim()) continue
-			try {
-				const ev = JSON.parse(line)
-				if (ev.project && ev.touched_at) {
-					events.push(ev)
-				}
-			} catch { /* skip malformed */ }
+let hasTree = null
+
+function deepMtimes(projectDir) {
+	if (hasTree === null) {
+		try {
+			execSync('which tree', { stdio: 'ignore' })
+			hasTree = true
+		} catch {
+			hasTree = false
+			process.stderr.write(
+				'pulse: tree not found — ' +
+				'install for better scans ' +
+				'(brew install tree)\n'
+			)
 		}
-		return events
-	} catch (err) {
-		if (err.code === 'ENOENT') return null
-		return []
 	}
+
+	const mtimes = []
+
+	if (hasTree) {
+		const out = execSync(
+			`tree -d -L ${SCAN_DEPTH}` +
+			` --gitignore -f -i` +
+			` --noreport "${projectDir}"`,
+			{
+				encoding: 'utf8',
+				stdio: ['pipe', 'pipe', 'ignore'],
+			}
+		)
+		for (const d of out.split('\n')) {
+			if (!d) continue
+			try {
+				mtimes.push(Math.floor(
+					statSync(d).mtimeMs / 1000
+				))
+			} catch { /* skip */ }
+		}
+	} else {
+		try {
+			mtimes.push(Math.floor(
+				statSync(projectDir).mtimeMs / 1000
+			))
+		} catch { /* skip */ }
+	}
+
+	return mtimes
+}
+
+function scanProjects() {
+	const projectEvents = new Map()
+	try {
+		const dirs = readdirSync(
+			REPOS_DIR, { withFileTypes: true }
+		)
+		for (const d of dirs) {
+			if (!d.isDirectory()) continue
+			if (d.name.startsWith('.')) continue
+			if (d.name === 'node_modules') continue
+			const mtimes = deepMtimes(
+				join(REPOS_DIR, d.name)
+			)
+			projectEvents.set(d.name, mtimes)
+		}
+	} catch { /* repos dir missing */ }
+	return projectEvents
 }
 
 // ── Shade computation ───────────────────────────────────────────────
@@ -173,6 +223,7 @@ function gridLabel(epochSec, scaleName) {
 	const h = d.getHours()
 	switch (scaleName) {
 		case 'day': {
+			if (h === 12) return '12noon'
 			const suffix = h < 12 ? 'am' : 'pm'
 			return `${h}${suffix}`
 		}
@@ -306,48 +357,27 @@ function buildTabBar(activeScale) {
 
 // ── Render frame ────────────────────────────────────────────────────
 
-function renderFrame(scale, sort, search = '') {
+function renderFrame(
+	scale, sort, projectEvents, search = ''
+) {
 	const width = process.stdout.columns || 80
-	const events = loadEvents()
 	const layout = { tabRow: 0, projectRows: [], nameCol: 0 }
 
-	if (events === null) {
+	if (projectEvents.size === 0) {
 		return {
-			lines: ['No events.log found. Start the watcher: pulse-watcher'],
-			layout,
-			tabBar: buildTabBar(scale),
-		}
-	}
-	if (events.length === 0) {
-		return {
-			lines: ['No activity yet. Touch some projects in ~/repos.'],
+			lines: ['No projects found in ' + REPOS_DIR],
 			layout,
 			tabBar: buildTabBar(scale),
 		}
 	}
 
 	const scaleEntry = SCALES.find(s => s.name === scale)
-	if (!scaleEntry) return { lines: [`Unknown scale: ${scale}`], layout, tabBar: buildTabBar(scale) }
-
-	// Discover all projects in repos dir
-	const reposDir = process.env.PULSE_REPOS_DIR
-		|| join(homedir(), 'repos')
-	const projectEvents = new Map()
-	try {
-		const dirs = readdirSync(reposDir, { withFileTypes: true })
-		for (const d of dirs) {
-			if (d.isDirectory() && !d.name.startsWith('.')) {
-				projectEvents.set(d.name, [])
-			}
+	if (!scaleEntry) {
+		return {
+			lines: [`Unknown scale: ${scale}`],
+			layout,
+			tabBar: buildTabBar(scale),
 		}
-	} catch { /* repos dir missing */ }
-
-	// Layer events on top
-	for (const ev of events) {
-		if (!projectEvents.has(ev.project)) {
-			projectEvents.set(ev.project, [])
-		}
-		projectEvents.get(ev.project).push(ev.touched_at)
 	}
 
 	// Sort
@@ -532,9 +562,8 @@ function main() {
 
 	// --reset
 	if (opts.reset) {
-		try { unlinkSync(LOG_FILE) } catch {}
 		try { unlinkSync(STATE_FILE) } catch {}
-		process.stdout.write('Pulse data cleared.\n')
+		process.stdout.write('Pulse state cleared.\n')
 		process.exit(0)
 	}
 
@@ -546,9 +575,14 @@ function main() {
 		|| 'week'
 	let currentSort = opts.sort
 
+	// Scan all projects once at startup
+	const projectEvents = scanProjects()
+
 	// Non-interactive if not a TTY
 	if (!process.stdin.isTTY || !process.stdout.isTTY) {
-		const { lines } = renderFrame(currentScale, currentSort)
+		const { lines } = renderFrame(
+			currentScale, currentSort, projectEvents
+		)
 		process.stdout.write(lines.join('\n') + '\n')
 		return
 	}
@@ -567,7 +601,8 @@ function main() {
 
 	function draw() {
 		const frame = renderFrame(
-			currentScale, currentSort, searchQuery
+			currentScale, currentSort,
+			projectEvents, searchQuery
 		)
 		lastFrame = frame
 		lastTabBar = frame.tabBar
@@ -722,11 +757,8 @@ function main() {
 			if (row) {
 				cleanup()
 				try {
-					const reposDir =
-						process.env.PULSE_REPOS_DIR
-						|| join(homedir(), 'repos')
 					const projectDir = join(
-						reposDir, row.name
+						REPOS_DIR, row.name
 					)
 					execSync(
 						`dev "${projectDir}"`,
