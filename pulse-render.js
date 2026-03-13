@@ -160,7 +160,7 @@ function buildTabBar(activeScale) {
 
 // ── Render frame ────────────────────────────────────────────────────
 
-function renderFrame(scale, sort) {
+function renderFrame(scale, sort, search = '') {
 	const width = process.stdout.columns || 80
 	const events = loadEvents()
 	const layout = { tabRow: 0, projectRows: [], nameCol: 0 }
@@ -220,6 +220,32 @@ function renderFrame(scale, sort) {
 		})
 	}
 
+	// Filter by search
+	const query = search.toLowerCase()
+	if (query) {
+		projectNames = projectNames.filter(
+			n => n.toLowerCase().includes(query)
+		)
+	}
+
+	if (projectNames.length === 0) {
+		return {
+			lines: [
+				buildTabBar(scale).text,
+				'─'.repeat(width),
+				`  no matches for "${search}"`,
+				'─'.repeat(width),
+				search
+					? `/ ${search}`
+					: 'now ◄' +
+						'─'.repeat(Math.max(0, width - 10)) +
+						' past',
+			],
+			layout,
+			tabBar: buildTabBar(scale),
+		}
+	}
+
 	// Layout
 	const maxNameLen = Math.max(...projectNames.map(n => n.length))
 	const nameCol = maxNameLen + 2
@@ -271,7 +297,22 @@ function renderFrame(scale, sort) {
 			if (gridCols.has(c)) return `${DIM}${GRID_CHAR}${RESET}`
 			return ' '
 		}).join('')
-		const label = name.padStart(nameCol - 2) + '  '
+		const padded = name.padStart(nameCol - 2)
+		let label
+		if (query) {
+			const idx = name.toLowerCase().indexOf(query)
+			const padStart = padded.length - name.length
+			const pre = padded.slice(0, padStart + idx)
+			const match = padded.slice(
+				padStart + idx, padStart + idx + query.length
+			)
+			const post = padded.slice(
+				padStart + idx + query.length
+			)
+			label = `${pre}\x1b[7m${match}${RESET}${post}  `
+		} else {
+			label = padded + '  '
+		}
 		lines.push(label + trail)
 
 		layout.projectRows.push({
@@ -286,10 +327,17 @@ function renderFrame(scale, sort) {
 	lines.push(hr)
 
 	// Footer
-	const footer = 'now ◄' +
-		'─'.repeat(Math.max(0, width - 10)) +
-		' past'
-	lines.push(footer)
+	if (search) {
+		const prompt = `/ ${search}`
+		const pad = Math.max(0, width - prompt.length)
+		lines.push(prompt + ' '.repeat(pad))
+	} else {
+		lines.push(
+			'now ◄' +
+			'─'.repeat(Math.max(0, width - 10)) +
+			' past'
+		)
+	}
 
 	return { lines, layout, tabBar }
 }
@@ -356,9 +404,12 @@ function main() {
 	let lastTabBar = null
 	let scrollOffset = 0
 	let lastFrame = null
+	let searchQuery = ''
 
 	function draw() {
-		const frame = renderFrame(currentScale, currentSort)
+		const frame = renderFrame(
+			currentScale, currentSort, searchQuery
+		)
 		lastFrame = frame
 		lastTabBar = frame.tabBar
 		const { lines, layout } = frame
@@ -446,20 +497,38 @@ function main() {
 	process.stdin.on('data', (buf) => {
 		const str = buf.toString()
 
-		// Quit (bare escape = 1 byte, not part of a sequence)
-		if (str === 'q' || str === '\x03'
-			|| (buf.length === 1 && buf[0] === 0x1b)) {
+		// Ctrl+C always quits
+		if (str === '\x03') {
 			cleanup()
 			process.exit(0)
 		}
 
-		// Arrow keys
-		if (str === '\x1b[A' || str === 'k') {
-			scroll(-1); return
+		// Escape: clear search first, quit if empty
+		if (buf.length === 1 && buf[0] === 0x1b) {
+			if (searchQuery) {
+				searchQuery = ''
+				scrollOffset = 0
+				layout = draw()
+			} else {
+				cleanup()
+				process.exit(0)
+			}
+			return
 		}
-		if (str === '\x1b[B' || str === 'j') {
-			scroll(1); return
+
+		// Backspace
+		if (str === '\x7f' || str === '\b') {
+			if (searchQuery) {
+				searchQuery = searchQuery.slice(0, -1)
+				scrollOffset = 0
+				layout = draw()
+			}
+			return
 		}
+
+		// Arrow keys (scroll)
+		if (str === '\x1b[A') { scroll(-1); return }
+		if (str === '\x1b[B') { scroll(1); return }
 
 		// Page up/down
 		if (str === '\x1b[5~') {
@@ -469,67 +538,68 @@ function main() {
 			scroll(layout.viewportHeight || 10); return
 		}
 
-		// Home/End
-		if (str === 'g') { scrollOffset = 0; layout = draw(); return }
-		if (str === 'G') {
-			scrollOffset = layout.maxScroll || 0
-			layout = draw(); return
-		}
-
-		// Scale step
+		// Scale step (brackets don't search)
 		if (str === '[') { scaleStep(-1); return }
 		if (str === ']') { scaleStep(1); return }
 
-		// Sort toggle
-		if (str === 's') {
-			currentSort = currentSort === 'recent'
-				? 'alpha' : 'recent'
-			saveState({ sort: currentSort })
-			scrollOffset = 0
-			layout = draw()
+		// Mouse
+		const mouse = parseMouseSGR(buf)
+		if (mouse) {
+			// Scroll wheel
+			if (mouse.btn === 64) {
+				scroll(-3); return
+			}
+			if (mouse.btn === 65) {
+				scroll(3); return
+			}
+
+			if (mouse.press && mouse.btn === 0) {
+				// Tab bar click
+				if (mouse.row === 0 && lastTabBar) {
+					for (const r of lastTabBar.hitRanges) {
+						if (mouse.col >= r.start &&
+							mouse.col < r.end) {
+							changeScale(r.scale)
+							return
+						}
+					}
+				}
+
+				// Project lane click → dev
+				const hit = (
+					layout.visibleRows || []
+				).find(
+					p => p.screenRow === mouse.row
+				)
+				if (hit) {
+					cleanup()
+					try {
+						const reposDir =
+							process.env.PULSE_REPOS_DIR
+							|| join(homedir(), 'repos')
+						const projectDir = join(
+							reposDir, hit.name
+						)
+						execSync(
+							`dev "${projectDir}"`,
+							{
+								stdio: 'inherit',
+								cwd: projectDir
+							}
+						)
+					} catch {}
+					process.exit(0)
+				}
+			}
 			return
 		}
 
-		// Mouse
-		const mouse = parseMouseSGR(buf)
-		if (!mouse) return
-
-		// Scroll wheel: btn 64 = up, 65 = down
-		if (mouse.btn === 64) { scroll(-3); return }
-		if (mouse.btn === 65) { scroll(3); return }
-
-		if (mouse.press && mouse.btn === 0) {
-			// Tab bar click (row 0)
-			if (mouse.row === 0 && lastTabBar) {
-				for (const r of lastTabBar.hitRanges) {
-					if (mouse.col >= r.start &&
-						mouse.col < r.end) {
-						changeScale(r.scale)
-						return
-					}
-				}
-			}
-
-			// Project lane click → open with dev
-			const hit = (layout.visibleRows || []).find(
-				p => p.screenRow === mouse.row
-			)
-			if (hit) {
-				cleanup()
-				try {
-					const reposDir =
-						process.env.PULSE_REPOS_DIR
-						|| join(homedir(), 'repos')
-					const projectDir = join(
-						reposDir, hit.name
-					)
-					execSync(`dev "${projectDir}"`, {
-						stdio: 'inherit',
-						cwd: projectDir
-					})
-				} catch { /* dev may not return */ }
-				process.exit(0)
-			}
+		// Printable characters → search
+		if (str.length === 1 && str >= ' ' && str <= '~'
+			&& str !== '[' && str !== ']') {
+			searchQuery += str
+			scrollOffset = 0
+			layout = draw()
 		}
 	})
 
