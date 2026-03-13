@@ -446,8 +446,9 @@ function main() {
 	process.stdin.on('data', (buf) => {
 		const str = buf.toString()
 
-		// Quit
-		if (str === 'q' || str === '\x03') {
+		// Quit (bare escape = 1 byte, not part of a sequence)
+		if (str === 'q' || str === '\x03'
+			|| (buf.length === 1 && buf[0] === 0x1b)) {
 			cleanup()
 			process.exit(0)
 		}
