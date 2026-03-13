@@ -2,7 +2,7 @@
 
 > **Where has my attention been, and when?**
 
-![Pulse — project activity EKG](assets/project-history.png)
+![Pulse — project activity EKG](assets/2w.png)
 
 Pulse is a terminal-based temporal activity viewer that renders your project activity as a horizontal EKG heartbeat. Every project in `~/repos` gets its own row — time flows right to left, with **now** on the left and **history** trailing right. Activity blooms as Unicode block shading, giving you an instant visual read on your work patterns. 📊
 
@@ -22,29 +22,11 @@ It was built as part of the [Mesh](https://github.com/user/mesh) ecosystem — a
 
 ## 🖥️ What It Looks Like
 
-```
-[ day ][ week ][ 2-week ][ month ][ quarter ][ half ][ year ][ 5yr ][ decade ]
-────────────────────────────────────────────────────────────────────────────────
-airlock       ████▓▓▓▓▓▓░░░░░░░░░    ▒░░░░░░░░░░░░░░░░░░░░░░░░░░░████▓▓▒░
-mesh          ████▓▓▒░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
-airlock-cli         ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░████▓▓▓▒▒░░░░░░░░░░░░
-airlock-core  ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
-pulse                                                             ████▓▓▒░░
-────────────────────────────────────────────────────────────────────────────────
-now ◄─────────────────────────────────────────────────────────── past
-```
+Each touch event produces a solid `█` block that fades through a 16-step color gradient — bright at the point of activity, dimming and shifting hue as it trails into the past. Projects are color-coded per row (🔴🟢🟡🔵🟣🩵⚪) with date labels along the top grid.
 
-Each touch event produces a bloom + decay tail using five shade levels:
-
-| Char | Meaning |
-|------|---------|
-| `█`  | 🔥 **Hot** — active touch event bloom |
-| `▓`  | 🟠 **Warm** — recent echo |
-| `▒`  | 🟡 **Cool** — fading |
-| `░`  | 🔵 **Cold** — trail |
-| ` `  | ⚫ **Nothing** — no data |
-
-Projects are color-coded per row (🔴🟢🟡🔵🟣🩵⚪) so overlapping timelines are easy to distinguish.
+| Day view | 2-Week view | Month view |
+|----------|-------------|------------|
+| ![Day](assets/day.png) | ![2-Week](assets/2w.png) | ![Month](assets/mo.png) |
 
 ---
 
@@ -118,7 +100,7 @@ Opens the interactive TUI. That's it! 🎉
 
 ### 🔍 Live Search Filtering
 
-![Live search filtering](assets/text-search.png)
+![Live search filtering](assets/search-filter.png)
 
 ### 🖱️ Mouse Support
 
@@ -162,26 +144,6 @@ Pulse is configured entirely through **environment variables** — no config fil
 | `PULSE_DIR` | `~/.pulse` | 💾 Where Pulse stores its data |
 | `PULSE_LOG` | `~/.pulse/events.log` | 📝 Event log file (append-only NDJSON) |
 | `PULSE_STATE` | `~/.pulse/state.json` | 🔖 Persisted UI state (last scale, etc.) |
-
-### 🎨 Tail Shape
-
-Control how the EKG bloom looks by adjusting the width (in columns) of each shade region:
-
-| Variable | Default | Shade | Description |
-|----------|---------|-------|-------------|
-| `PULSE_BLOCK_HOT` | `4` | `█` | 🔥 Bloom width (solid block) |
-| `PULSE_BLOCK_WARM` | `6` | `▓` | 🟠 Echo width |
-| `PULSE_BLOCK_COOL` | `4` | `▒` | 🟡 Fade width |
-| `PULSE_BLOCK_COLD` | `9` | `░` | 🔵 Trail width |
-
-**Example** — wider, more dramatic tails:
-
-```bash
-export PULSE_BLOCK_HOT=6
-export PULSE_BLOCK_WARM=10
-export PULSE_BLOCK_COOL=8
-export PULSE_BLOCK_COLD=15
-```
 
 ### 🖥️ Display
 
