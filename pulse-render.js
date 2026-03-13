@@ -20,12 +20,54 @@ const STATE_FILE = resolve(
 	process.env.PULSE_STATE || join(PULSE_DIR, 'state.json')
 )
 
-const HOT = parseInt(process.env.PULSE_BLOCK_HOT || '4', 10)
-const WARM = parseInt(process.env.PULSE_BLOCK_WARM || '6', 10)
-const COOL = parseInt(process.env.PULSE_BLOCK_COOL || '4', 10)
-const COLD = parseInt(process.env.PULSE_BLOCK_COLD || '9', 10)
+const TAIL_HOT = 1   // hot bloom cols (left of touch)
+const TAIL_LEN = 4   // decay cols (right of touch)
+const STEPS = 16
 
-const SHADES = [' ', '░', '▒', '▓', '█']
+function fg(r, g, b) {
+	return `\x1b[38;2;${r};${g};${b}m`
+}
+
+// Per-row hue gradient endpoints [hot, cold]
+// as [r,g,b] — intermediate steps are interpolated
+const ROW_ENDPOINTS = [
+	// red → purple
+	[[255,50,50],   [40,6,48]],
+	// green → deep teal
+	[[50,255,50],   [6,35,58]],
+	// yellow → deep red-brown
+	[[255,255,50],  [55,22,6]],
+	// blue → deep magenta
+	[[70,70,255],   [38,6,48]],
+	// magenta → dark orange
+	[[255,50,255],  [52,8,18]],
+	// cyan → deep indigo
+	[[50,255,255],  [6,25,55]],
+	// white → deep purple
+	[[230,230,240], [28,18,48]],
+]
+
+function buildPalettes() {
+	return ROW_ENDPOINTS.map(([hot, cold]) => {
+		const pal = [null]
+		for (let i = 1; i <= STEPS; i++) {
+			const t = (i - 1) / (STEPS - 1)
+			const r = Math.round(
+				cold[0] + (hot[0] - cold[0]) * t
+			)
+			const g = Math.round(
+				cold[1] + (hot[1] - cold[1]) * t
+			)
+			const b = Math.round(
+				cold[2] + (hot[2] - cold[2]) * t
+			)
+			pal.push(fg(r, g, b))
+		}
+		return pal
+	})
+}
+
+const ROW_PALETTES = buildPalettes()
 
 const SCALES = [
 	{ name: 'day',     seconds: 86400,     grid: 3600 },
@@ -42,15 +84,6 @@ const SCALES = [
 const GRID_CHAR = '┊'
 const DIM = '\x1b[2m'
 const RESET = '\x1b[0m'
-const ROW_COLORS = [
-	'\x1b[31m', // red
-	'\x1b[32m', // green
-	'\x1b[33m', // yellow
-	'\x1b[34m', // blue
-	'\x1b[35m', // magenta
-	'\x1b[36m', // cyan
-	'\x1b[37m', // white
-]
 
 // ── CLI args ────────────────────────────────────────────────────────
 
@@ -115,27 +148,140 @@ function loadEvents() {
 // ── Shade computation ───────────────────────────────────────────────
 
 function shadeForDistance(dist) {
-	if (dist <= 0 && dist > -HOT) return 4
-	if (dist >= 0 && dist < WARM) return 3
-	if (dist >= WARM && dist < WARM + COOL) return 2
-	if (dist >= WARM + COOL &&
-		dist < WARM + COOL + COLD) return 1
-	return 0
+	if (dist <= 0 && dist > -TAIL_HOT) return STEPS
+	if (dist < 0) return 0
+	if (dist >= TAIL_LEN) return 0
+	const decay = STEPS - 1
+	const step = decay - Math.floor(
+		dist / TAIL_LEN * decay
+	)
+	return Math.max(1, Math.min(decay, step))
 }
 
 // ── Gridlines ───────────────────────────────────────────────────────
 
-function getGridColumns(now, secsPerCol, trailWidth, gridEvery) {
-	const cols = new Set()
-	let boundary = Math.floor(now / gridEvery) * gridEvery
+const SHORT_DAYS = [
+	'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'
+]
+const SHORT_MONTHS = [
+	'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+	'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+]
+
+function gridLabel(epochSec, scaleName) {
+	const d = new Date(epochSec * 1000)
+	const h = d.getHours()
+	switch (scaleName) {
+		case 'day': {
+			const suffix = h < 12 ? 'am' : 'pm'
+			return `${h}${suffix}`
+		}
+		case 'week':
+		case '2-week':
+			return SHORT_DAYS[d.getDay()]
+		case 'month': {
+			const start = new Date(d.getFullYear(), 0, 1)
+			const diff = (d - start) / 86400000
+			const wk = Math.ceil(
+				(diff + start.getDay() + 1) / 7
+			)
+			return `w${wk} ${SHORT_MONTHS[d.getMonth()]}`
+		}
+		case 'quarter':
+		case 'half':
+		case 'year':
+			return SHORT_MONTHS[d.getMonth()]
+		case '5yr':
+		case 'decade':
+			return `${d.getFullYear()}`
+		default:
+			return ''
+	}
+}
+
+function getGridColumns(
+	now, secsPerCol, trailWidth, gridEvery, scaleName
+) {
+	const cols = new Map()
+	const nd = new Date(now * 1000)
+
+	// Build a local-time-aligned boundary iterator
+	let d
+	let step
+
+	if (gridEvery === 3600) {
+		d = new Date(nd)
+		d.setMinutes(0, 0, 0)
+		step = () => d.setHours(d.getHours() - 1)
+	} else if (gridEvery === 86400) {
+		d = new Date(nd)
+		d.setHours(0, 0, 0, 0)
+		step = () => d.setDate(d.getDate() - 1)
+	} else if (gridEvery === 604800) {
+		d = new Date(nd)
+		d.setHours(0, 0, 0, 0)
+		const dow = (d.getDay() + 6) % 7
+		d.setDate(d.getDate() - dow)
+		step = () => d.setDate(d.getDate() - 7)
+	} else if (gridEvery <= 2592000) {
+		d = new Date(nd.getFullYear(), nd.getMonth(), 1)
+		step = () => d.setMonth(d.getMonth() - 1)
+	} else {
+		d = new Date(nd.getFullYear(), 0, 1)
+		step = () => {
+			d.setFullYear(d.getFullYear() - 1)
+		}
+	}
+
 	while (true) {
-		const age = now - boundary
+		const epoch = Math.floor(d.getTime() / 1000)
+		const age = now - epoch
 		const col = Math.floor(age / secsPerCol)
 		if (col >= trailWidth) break
-		if (col >= 0) cols.add(col)
-		boundary -= gridEvery
+		if (col >= 0) {
+			cols.set(
+				col, gridLabel(epoch, scaleName)
+			)
+		}
+		step()
 	}
+
 	return cols
+}
+
+function buildDateRow(
+	gridCols, nameCol, trailWidth,
+	now, secsPerCol, scaleName
+) {
+	const buf = new Array(trailWidth).fill(' ')
+	const positions = [...gridCols.keys()]
+		.sort((a, b) => a - b)
+	const edges = [0, ...positions, trailWidth]
+
+	for (let i = 0; i < edges.length - 1; i++) {
+		const start = edges[i]
+		const end = edges[i + 1]
+		if (end - start < 2) continue
+		const mid = Math.floor((start + end) / 2)
+		const epoch = now - Math.floor(
+			mid * secsPerCol
+		)
+		const label = gridLabel(epoch, scaleName)
+		const lStart = Math.max(
+			start,
+			Math.floor(mid - label.length / 2)
+		)
+		for (let j = 0; j < label.length; j++) {
+			const pos = lStart + j
+			if (pos >= start && pos < end
+				&& pos < trailWidth) {
+				buf[pos] = label[j]
+			}
+		}
+	}
+
+	return ' '.repeat(nameCol) +
+		`${DIM}${buf.join('')}${RESET}`
 }
 
 // ── Tab bar ─────────────────────────────────────────────────────────
@@ -262,14 +408,20 @@ function renderFrame(scale, sort, search = '') {
 
 	const tabBar = buildTabBar(scale)
 	const gridCols = getGridColumns(
-		now, secsPerCol, trailWidth, scaleEntry.grid
+		now, secsPerCol, trailWidth,
+		scaleEntry.grid, scale
 	)
 	const hr = '─'.repeat(width)
 	const lines = []
 
 	// Tab bar (row 0)
 	lines.push(tabBar.text)
-	// Top rule (row 1)
+	// Date labels (row 1)
+	lines.push(buildDateRow(
+		gridCols, nameCol, trailWidth,
+		now, secsPerCol, scale
+	))
+	// Top rule (row 2)
 	lines.push(hr)
 
 	// Project rows (row 2+)
@@ -282,7 +434,7 @@ function renderFrame(scale, sort, search = '') {
 			const age = now - ts
 			if (age < 0) continue
 			const touchCol = Math.floor(age / secsPerCol)
-			if (touchCol >= trailWidth + WARM + COOL + COLD) continue
+			if (touchCol >= trailWidth + TAIL_LEN) continue
 
 			for (let c = 0; c < trailWidth; c++) {
 				const dist = c - touchCol
@@ -291,10 +443,16 @@ function renderFrame(scale, sort, search = '') {
 			}
 		}
 
-		const color = ROW_COLORS[pi % ROW_COLORS.length]
+		const palette = ROW_PALETTES[
+			pi % ROW_PALETTES.length
+		]
 		const trail = row.map((s, c) => {
-			if (s > 0) return `${color}${SHADES[s]}${RESET}`
-			if (gridCols.has(c)) return `${DIM}${GRID_CHAR}${RESET}`
+			if (s > 0) {
+				return `${palette[s]}█${RESET}`
+			}
+			if (gridCols.has(c)) {
+				return `${DIM}${GRID_CHAR}${RESET}`
+			}
 			return ' '
 		}).join('')
 		const padded = name.padStart(nameCol - 2)
@@ -316,7 +474,7 @@ function renderFrame(scale, sort, search = '') {
 		lines.push(label + trail)
 
 		layout.projectRows.push({
-			row: pi + 2,
+			row: pi + 3,
 			name,
 			secsPerCol,
 			now,
@@ -416,12 +574,16 @@ function main() {
 		const { lines, layout } = frame
 
 		const height = process.stdout.rows || 24
-		// Pinned: tab bar (1) + top rule (1) + bottom rule (1) + footer (1)
-		const viewportHeight = height - 4
-		// lines[0] = tab bar, lines[1] = top rule
-		// lines[2..n-3] = project rows
+		// Pinned: tab bar (1) + date row (1) + top rule (1)
+		//       + bottom rule (1) + footer (1)
+		const viewportHeight = height - 5
+		// lines[0] = tab bar, lines[1] = date row,
+		// lines[2] = top rule
+		// lines[3..n-3] = project rows
 		// lines[n-2] = bottom rule, lines[n-1] = footer
-		const projectLines = lines.slice(2, lines.length - 2)
+		const projectLines = lines.slice(
+			3, lines.length - 2
+		)
 		const totalProjects = projectLines.length
 		const maxScroll = Math.max(
 			0, totalProjects - viewportHeight
@@ -464,7 +626,7 @@ function main() {
 			if (pi < layout.projectRows.length) {
 				layout.visibleRows.push({
 					...layout.projectRows[pi],
-					screenRow: i + 2
+					screenRow: i + 3
 				})
 			}
 		}

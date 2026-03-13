@@ -48,6 +48,25 @@ Projects are color-coded per row (🔴🟢🟡🔵🟣🩵⚪) so overlapping ti
 
 ---
 
+## 📦 Dependencies
+
+**Node.js** (ESM) — no npm dependencies.
+
+**`tree`** (optional but recommended) — used by the watcher for accurate startup scans. Without it, cold-start timestamps fall back to root directory mtime only.
+
+```bash
+# macOS
+brew install tree
+
+# Debian / Ubuntu
+sudo apt install tree
+
+# Fedora / RHEL
+sudo dnf install tree
+```
+
+---
+
 ## 🚀 Installation
 
 ```bash
@@ -170,6 +189,7 @@ export PULSE_BLOCK_COLD=15
 |----------|---------|-------------|
 | `PULSE_SORT` | `recent` | 📊 Sort order: `recent` (most active first) or `alpha` |
 | `PULSE_DEFAULT_SCALE` | `week` | 📐 Initial time scale when opening |
+| `PULSE_SCAN_DEPTH` | `5` | 🔍 Max directory depth for startup scan (requires `tree`) |
 
 ### 🧮 Scale Priority
 
@@ -246,7 +266,7 @@ They communicate through the shared event log — no IPC, no sockets, no complex
 
 ### ⚡ How the Watcher Works
 
-1. On startup, scans all project directories for mtime changes since last recorded event
+1. On startup, deep-scans directory mtimes (up to 5 levels, respecting `.gitignore` via `tree`) to detect changes missed while the watcher was down
 2. Starts a recursive `fs.watch` on `~/repos`
 3. Maps file change events → project name (first path segment)
 4. Debounces writes (30s per project)

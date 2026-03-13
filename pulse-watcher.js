@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { watch, statSync, mkdirSync, readFileSync, appendFileSync, readdirSync } from 'node:fs'
+import { execSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 
@@ -8,6 +9,7 @@ const REPOS_DIR = resolve(process.env.PULSE_REPOS_DIR || join(homedir(), 'repos'
 const PULSE_DIR = resolve(process.env.PULSE_DIR || join(homedir(), '.pulse'))
 const LOG_FILE = resolve(process.env.PULSE_LOG || join(PULSE_DIR, 'events.log'))
 const DEBOUNCE_MS = 30_000
+const SCAN_DEPTH = parseInt(process.env.PULSE_SCAN_DEPTH, 10) || 5
 
 mkdirSync(PULSE_DIR, { recursive: true })
 
@@ -53,6 +55,54 @@ function loadLastRecorded() {
 	return map
 }
 
+let hasTree = null
+
+function deepMtimes(projectDir) {
+	if (hasTree === null) {
+		try {
+			execSync('which tree', { stdio: 'ignore' })
+			hasTree = true
+		} catch {
+			hasTree = false
+			process.stderr.write(
+				'pulse: tree not found — ' +
+				'install it for accurate startup scan ' +
+				'(brew install tree / ' +
+				'apt install tree)\n'
+			)
+		}
+	}
+
+	const mtimes = []
+
+	if (hasTree) {
+		const out = execSync(
+			`tree -d -L ${SCAN_DEPTH} --gitignore` +
+			` -f -i --noreport "${projectDir}"`,
+			{
+				encoding: 'utf8',
+				stdio: ['pipe', 'pipe', 'ignore'],
+			}
+		)
+		for (const d of out.split('\n')) {
+			if (!d) continue
+			try {
+				mtimes.push(Math.floor(
+					statSync(d).mtimeMs / 1000
+				))
+			} catch { /* skip inaccessible */ }
+		}
+	} else {
+		try {
+			mtimes.push(Math.floor(
+				statSync(projectDir).mtimeMs / 1000
+			))
+		} catch { /* skip */ }
+	}
+
+	return mtimes
+}
+
 function startupScan() {
 	const recorded = loadLastRecorded()
 
@@ -62,17 +112,16 @@ function startupScan() {
 	}
 
 	const projects = listProjects()
-	const now = Math.floor(Date.now() / 1000)
 
 	for (const name of projects) {
-		try {
-			const st = statSync(join(REPOS_DIR, name))
-			const mtime = Math.floor(st.mtimeMs / 1000)
-			const last = recorded.get(name) || 0
-			if (mtime > last) {
-				logTouch(name, now)
-			}
-		} catch { /* skip inaccessible dirs */ }
+		const mtimes = deepMtimes(join(REPOS_DIR, name))
+		const last = recorded.get(name) || 0
+		const fresh = mtimes
+			.filter(t => t > last)
+			.sort((a, b) => a - b)
+		for (const t of fresh) {
+			logTouch(name, t)
+		}
 	}
 }
 
