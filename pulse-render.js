@@ -309,7 +309,7 @@ function renderFrame(scale, sort, search = '') {
 			const post = padded.slice(
 				padStart + idx + query.length
 			)
-			label = `${pre}\x1b[7m${match}${RESET}${post}  `
+			label = `${pre}\x1b[2m\x1b[43m${match}${RESET}${post}  `
 		} else {
 			label = padded + '  '
 		}
@@ -405,6 +405,7 @@ function main() {
 	let scrollOffset = 0
 	let lastFrame = null
 	let searchQuery = ''
+	let cursorIdx = 0 // index into filtered project list
 
 	function draw() {
 		const frame = renderFrame(
@@ -421,15 +422,40 @@ function main() {
 		// lines[2..n-3] = project rows
 		// lines[n-2] = bottom rule, lines[n-1] = footer
 		const projectLines = lines.slice(2, lines.length - 2)
+		const totalProjects = projectLines.length
 		const maxScroll = Math.max(
-			0, projectLines.length - viewportHeight
+			0, totalProjects - viewportHeight
 		)
+
+		// Clamp cursor
+		cursorIdx = Math.max(
+			0, Math.min(cursorIdx, totalProjects - 1)
+		)
+
+		// Auto-scroll to keep cursor visible
+		if (cursorIdx < scrollOffset) {
+			scrollOffset = cursorIdx
+		} else if (cursorIdx >= scrollOffset + viewportHeight) {
+			scrollOffset = cursorIdx - viewportHeight + 1
+		}
 		scrollOffset = Math.min(scrollOffset, maxScroll)
 		scrollOffset = Math.max(0, scrollOffset)
 
 		const visible = projectLines.slice(
 			scrollOffset, scrollOffset + viewportHeight
 		)
+
+		// Highlight cursor row (dim dark grey bg)
+		const cursorInView = cursorIdx - scrollOffset
+		const CUR_BG = '\x1b[48;5;236m'
+		if (cursorInView >= 0 &&
+			cursorInView < visible.length) {
+			// Re-apply bg after every reset so it persists
+			const patched = visible[cursorInView]
+				.replaceAll('\x1b[0m', `\x1b[0m${CUR_BG}`)
+			visible[cursorInView] =
+				`${CUR_BG}${patched}${RESET}\x1b[K`
+		}
 
 		// Remap layout.projectRows to screen rows
 		layout.visibleRows = []
@@ -508,6 +534,7 @@ function main() {
 			if (searchQuery) {
 				searchQuery = ''
 				scrollOffset = 0
+				cursorIdx = 0
 				layout = draw()
 			} else {
 				cleanup()
@@ -521,21 +548,53 @@ function main() {
 			if (searchQuery) {
 				searchQuery = searchQuery.slice(0, -1)
 				scrollOffset = 0
+				cursorIdx = 0
 				layout = draw()
 			}
 			return
 		}
 
-		// Arrow keys (scroll)
-		if (str === '\x1b[A') { scroll(-1); return }
-		if (str === '\x1b[B') { scroll(1); return }
+		// Enter: open project at cursor
+		if (str === '\r' || str === '\n') {
+			const row = (layout.projectRows || [])[cursorIdx]
+			if (row) {
+				cleanup()
+				try {
+					const reposDir =
+						process.env.PULSE_REPOS_DIR
+						|| join(homedir(), 'repos')
+					const projectDir = join(
+						reposDir, row.name
+					)
+					execSync(
+						`dev "${projectDir}"`,
+						{
+							stdio: 'inherit',
+							cwd: projectDir
+						}
+					)
+				} catch {}
+				process.exit(0)
+			}
+			return
+		}
+
+		// Arrow keys (move cursor)
+		if (str === '\x1b[A') {
+			cursorIdx--; layout = draw(); return
+		}
+		if (str === '\x1b[B') {
+			cursorIdx++; layout = draw(); return
+		}
 
 		// Page up/down
 		if (str === '\x1b[5~') {
-			scroll(-(layout.viewportHeight || 10)); return
+			cursorIdx -= (layout.viewportHeight || 10)
+			layout = draw(); return
 		}
 		if (str === '\x1b[6~') {
-			scroll(layout.viewportHeight || 10); return
+			cursorIdx += (layout.viewportHeight || 10)
+			layout = draw(); return
 		}
 
 		// Scale step (brackets don't search)
@@ -599,6 +658,7 @@ function main() {
 			&& str !== '[' && str !== ']') {
 			searchQuery += str
 			scrollOffset = 0
+			cursorIdx = 0
 			layout = draw()
 		}
 	})
