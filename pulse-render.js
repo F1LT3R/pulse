@@ -309,7 +309,7 @@ function renderFrame(scale, sort, search = '') {
 			const post = padded.slice(
 				padStart + idx + query.length
 			)
-			label = `${pre}\x1b[2m\x1b[43m${match}${RESET}${post}  `
+			label = `${pre}\x1b[2m\x1b[43m\x1b[30m${match}${RESET}${post}  `
 		} else {
 			label = padded + '  '
 		}
