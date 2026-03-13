@@ -264,7 +264,7 @@ Add Pulse as a tmux popup bound to a key:
 
 ```bash
 # In your tmux.conf or Mesh layout
-bind p display-popup -E -w 100% -h 50% -x 0 -y 999 "pulse"
+bind h display-popup -E -w 100% -h 50% -x 0 -y 999 "pulse"
 ```
 
 Start the watcher in your session boot script:
