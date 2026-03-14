@@ -4,9 +4,11 @@
 	"description": "Temporal activity view for Mesh projects",
 	"type": "module",
 	"bin": {
-		"pulse": "./pulse-render.js"
+		"pulse": "./pulse-render.js",
+		"pulse-watcher": "./pulse-watcher.js"
 	},
 	"scripts": {
-		"start": "node pulse-render.js"
+		"start": "node pulse-render.js",
+		"watch": "node pulse-watcher.js"
 	}
 }

@@ -8,8 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- Removed watcher daemon — Pulse now scans directory mtimes directly on launch via `tree --gitignore`
-- No persistent event log; all data comes from the filesystem
+- Watcher startup scan uses single `tree | xargs stat` pipeline (~200ms vs ~1s)
 - 16-step interpolated color gradient with hue rotation replaces block character shading
 - Per-event bloom shrunk to 5 columns; tail width emerges from data density
 - Date label row added below tab bar (hours/days/weeks/months/years per scale)
@@ -21,8 +20,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Removed
 
-- `pulse-watcher` daemon and `events.log`
-- `PULSE_LOG` environment variable
 - `PULSE_BLOCK_HOT/WARM/COOL/COLD` environment variables
 
 ## [0.1.0] - 2026-03-13

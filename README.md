@@ -60,17 +60,21 @@ cd ~/repos/pulse
 npm link
 ```
 
-This gives you the `pulse` command.
+This gives you the `pulse` and `pulse-watcher` commands.
 
 ---
 
 ## 🏃 Quick Start
 
 ```bash
+# Start the background watcher (once)
+pulse-watcher &
+
+# Open the TUI (instant)
 pulse
 ```
 
-Opens the interactive TUI. On launch, Pulse deep-scans directory mtimes across all your projects (via `tree --gitignore`) and renders the activity view. No daemon needed. 🎉
+The watcher deep-scans directory mtimes on startup (via `tree --gitignore`) and then watches for live changes, logging events to `~/.pulse/events.log`. The renderer reads this log instantly — no scanning on launch. 🎉
 
 ---
 
@@ -132,6 +136,7 @@ Pulse is configured entirely through **environment variables** — no config fil
 |----------|---------|-------------|
 | `PULSE_REPOS_DIR` | `~/repos` | 📂 Directory to scan for projects |
 | `PULSE_DIR` | `~/.pulse` | 💾 Where Pulse stores its data |
+| `PULSE_LOG` | `~/.pulse/events.log` | 📝 Event log written by the watcher |
 | `PULSE_STATE` | `~/.pulse/state.json` | 🔖 Persisted UI state (last scale, etc.) |
 
 ### 🖥️ Display
@@ -185,10 +190,15 @@ pulse --reset
 
 ## 📂 Data Model
 
-Pulse has **no persistent event log**. It scans directory mtimes directly from the filesystem on each launch using `tree --gitignore`. The only persisted file is UI state:
+The watcher writes JSONL events to `~/.pulse/events.log`. Each line:
+
+```json
+{"project":"my-app","touched_at":1710000000}
+```
 
 ```
 ~/.pulse/
+├── events.log     📝 Activity events (JSONL)
 └── state.json     🔖 Last scale, sort, and UI state
 ```
 
@@ -196,16 +206,20 @@ Pulse has **no persistent event log**. It scans directory mtimes directly from t
 
 ## 🏗️ Architecture
 
-Pulse is a single script (`pulse-render.js`) with no background daemon.
+Pulse has two components:
+
+- **`pulse-watcher`** — background daemon that deep-scans on startup (single `tree | xargs stat` pipeline, ~200ms) then watches `~/repos` for live changes, writing events to `events.log`
+- **`pulse`** — interactive TUI that reads `events.log` and renders instantly
 
 ### ⚡ How It Works
 
-1. On launch, deep-scans directory mtimes (up to 5 levels, respecting `.gitignore` via `tree`) across all projects in `~/repos`
-2. For each project, maps directory mtimes to column positions based on the active time scale
-3. Renders the bloom + decay gradient for each event
-4. Composites overlapping blooms (brightest shade wins)
-5. Draws gridlines with date labels at time boundaries
-6. Handles mouse, keyboard, and resize events in raw mode
+1. Watcher scans all directory mtimes on startup and logs new events
+2. Watcher monitors `~/repos` recursively for live file changes (30s debounce)
+3. Renderer reads `events.log` and maps timestamps to column positions
+4. Renders the bloom + decay gradient for each event
+5. Composites overlapping blooms (brightest shade wins)
+6. Draws gridlines with date labels at time boundaries
+7. Handles mouse, keyboard, and resize events in raw mode
 
 ---
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import {
-	statSync, readFileSync, writeFileSync,
+	readFileSync, writeFileSync,
 	unlinkSync, mkdirSync, readdirSync
 } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -17,12 +17,13 @@ const REPOS_DIR = resolve(
 const PULSE_DIR = resolve(
 	process.env.PULSE_DIR || join(homedir(), '.pulse')
 )
+const LOG_FILE = resolve(
+	process.env.PULSE_LOG
+	|| join(PULSE_DIR, 'events.log')
+)
 const STATE_FILE = resolve(
 	process.env.PULSE_STATE || join(PULSE_DIR, 'state.json')
 )
-const SCAN_DEPTH = parseInt(
-	process.env.PULSE_SCAN_DEPTH, 10
-) || 5
 
 const TAIL_HOT = 1   // hot bloom cols (left of touch)
 const TAIL_LEN = 4   // decay cols (right of touch)
@@ -126,58 +127,34 @@ function saveState(patch) {
 	writeFileSync(STATE_FILE, JSON.stringify(state) + '\n')
 }
 
-// ── Deep scan ───────────────────────────────────────────────────────
+// ── Event loading ───────────────────────────────────────────────────
 
-let hasTree = null
-
-function deepMtimes(projectDir) {
-	if (hasTree === null) {
-		try {
-			execSync('which tree', { stdio: 'ignore' })
-			hasTree = true
-		} catch {
-			hasTree = false
-			process.stderr.write(
-				'pulse: tree not found — ' +
-				'install for better scans ' +
-				'(brew install tree)\n'
-			)
-		}
-	}
-
-	const mtimes = []
-
-	if (hasTree) {
-		const out = execSync(
-			`tree -d -L ${SCAN_DEPTH}` +
-			` --gitignore -f -i` +
-			` --noreport "${projectDir}"`,
-			{
-				encoding: 'utf8',
-				stdio: ['pipe', 'pipe', 'ignore'],
-			}
-		)
-		for (const d of out.split('\n')) {
-			if (!d) continue
+function loadEvents() {
+	try {
+		const data = readFileSync(LOG_FILE, 'utf8')
+		if (!data.trim()) return []
+		const events = []
+		for (const line of data.split('\n')) {
+			if (!line.trim()) continue
 			try {
-				mtimes.push(Math.floor(
-					statSync(d).mtimeMs / 1000
-				))
-			} catch { /* skip */ }
+				const ev = JSON.parse(line)
+				if (ev.project && ev.touched_at) {
+					events.push(ev)
+				}
+			} catch { /* skip malformed */ }
 		}
-	} else {
-		try {
-			mtimes.push(Math.floor(
-				statSync(projectDir).mtimeMs / 1000
-			))
-		} catch { /* skip */ }
+		return events
+	} catch (err) {
+		if (err.code === 'ENOENT') return null
+		return []
 	}
-
-	return mtimes
 }
 
-function scanProjects() {
+function buildProjectEvents() {
+	const events = loadEvents()
 	const projectEvents = new Map()
+
+	// Discover all project dirs
 	try {
 		const dirs = readdirSync(
 			REPOS_DIR, { withFileTypes: true }
@@ -186,13 +163,23 @@ function scanProjects() {
 			if (!d.isDirectory()) continue
 			if (d.name.startsWith('.')) continue
 			if (d.name === 'node_modules') continue
-			const mtimes = deepMtimes(
-				join(REPOS_DIR, d.name)
-			)
-			projectEvents.set(d.name, mtimes)
+			projectEvents.set(d.name, [])
 		}
 	} catch { /* repos dir missing */ }
-	return projectEvents
+
+	// Layer logged events on top
+	if (events) {
+		for (const ev of events) {
+			if (!projectEvents.has(ev.project)) {
+				projectEvents.set(ev.project, [])
+			}
+			projectEvents.get(ev.project).push(
+				ev.touched_at
+			)
+		}
+	}
+
+	return { projectEvents, hasLog: events !== null }
 }
 
 // ── Shade computation ───────────────────────────────────────────────
@@ -562,8 +549,9 @@ function main() {
 
 	// --reset
 	if (opts.reset) {
+		try { unlinkSync(LOG_FILE) } catch {}
 		try { unlinkSync(STATE_FILE) } catch {}
-		process.stdout.write('Pulse state cleared.\n')
+		process.stdout.write('Pulse data cleared.\n')
 		process.exit(0)
 	}
 
@@ -575,8 +563,9 @@ function main() {
 		|| 'week'
 	let currentSort = opts.sort
 
-	// Scan all projects once at startup
-	const projectEvents = scanProjects()
+	// Load events from log (instant — no scanning)
+	const { projectEvents, hasLog } =
+		buildProjectEvents()
 
 	// Non-interactive if not a TTY
 	if (!process.stdin.isTTY || !process.stdout.isTTY) {
